@@ -1,0 +1,38 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ticket-deployment
+  namespace: ticket-ns
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: ticket-service
+  template:
+    metadata:
+      labels:
+        app: ticket-service
+    spec:
+      containers:
+        - name: ticket-service
+          image: demo-app:1.0 # use your local or pushed image
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          env:
+            - name: AWS_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: ticket-config
+                  key: AWS_USER
+            - name: AWS_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: ticket-config
+                  key: AWS_ENDPOINT
+            - name: AWS_USER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ticket-secret
+                  key: AWS_USER_PASSWORD
+

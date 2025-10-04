@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ticket-config
+  namespace: ticket-ns
+data:
+  AWS_USER: "aws-user"
+  AWS_ENDPOINT: "http://localhost:8090/aws"
+  GCP_USER: "gcp-user"
+  GCP_ENDPOINT": "http://localhost:7080/gcp"

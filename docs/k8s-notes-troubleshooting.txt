@@ -1,0 +1,145 @@
+    Option 1: Minikube (local cluster)
+
+        If you’re using minikube, build inside its Docker:
+        eval $(minikube docker-env)
+        docker build -t demo-app:1.0 .
+
+
+        Then reapply:
+        kubectl rollout restart deployment ticket-deployment -n ticket-ns
+
+
+    Option 2: Kind (Kubernetes in Docker)
+
+        If you’re using kind, load the image:
+        kind load docker-image demo-app:1.0 --name <your-kind-cluster-name>
+
+    Option 3: Push to Docker Hub (works everywhere)
+
+        Tag and push:
+        docker tag demo-app:1.0 <your-dockerhub-username>/demo-app:1.0
+        docker push <your-dockerhub-username>/demo-app:1.0
+
+
+        Then update your deployment:
+
+        image: <your-dockerhub-username>/demo-app:1.0
+
+
+   Pro tip: You can set imagePullPolicy: Never temporarily if you want Kubernetes to use a locally available image (only works on single-node clusters like minikube/kind, not on multi-node/remote):
+        imagePullPolicy: Never
+
+
+anoopbutola@C02CP1YRMD6M ticket % kubectl rollout restart deployment ticket-deployment -n ticket-ns
+deployment.apps/ticket-deployment restarted
+
+anoopbutola@C02CP1YRMD6M ticket % kubectl rollout status deployment ticket-deployment -n ticket-ns
+deployment "ticket-deployment" successfully rolled out
+
+
+Q) I did change in config map how to rollout that change and also deployment or all other related to it.
+Whats standard practise ? Does argocd solves this pacth update issues??
+     1. What happens when you change a ConfigMap
+         By default, ConfigMap updates don’t automatically trigger a Deployment rollout in Kubernetes.
+         Pods will only pick up new values on restart (manual or triggered).
+
+         So if you just run:
+         kubectl apply -f configmap.yaml
+
+         the ConfigMap changes, but your Pods keep running with the old values.
+
+     2. Standard practice to rollout ConfigMap changes
+         Two common approaches:
+
+         (A) Manual rollout restart
+             After updating the ConfigMap:
+             kubectl apply -f configmap.yaml
+             kubectl rollout restart deployment <your-deployment> -n <namespace>
+
+             This forces Pods to restart → they reload the ConfigMap.
+
+         (B) Trigger rollout automatically by checksum annotation (recommended for GitOps / prod setups)
+             Add a hash of the ConfigMap into the Pod template annotations in your Deployment:
+
+             spec:
+               template:
+                 metadata:
+                   annotations:
+                     configmap-checksum: "{{ include (print $.Template.BasePath \"/configmap.yaml\") . | sha256sum }}"
+
+
+             (This is how Helm templates usually do it.)
+             👉 Whenever the ConfigMap changes, the checksum changes, so Deployment’s Pod template spec changes → rollout triggered automatically.
+
+     3. Does ArgoCD solve this patch update issue?
+
+         ArgoCD only syncs what’s in Git with what’s in the cluster.
+         If your Deployment doesn’t reference the ConfigMap with checksum annotations, ArgoCD won’t trigger a rollout automatically when only ConfigMap changes.
+         With ArgoCD + Helm/Kustomize you can use the checksum annotation pattern, so config changes automatically roll out.
+
+         So:
+         ✅ ArgoCD ensures declarative + GitOps sync
+         ✅ But for ConfigMap-driven rollouts, you need checksum annotations in Deployment.
+
+
+Q) what happens if secret ic chnaged?
+    1. What happens when you change or add new Secrets
+
+        Updating a Secret (kubectl apply -f secret.yaml) does not automatically restart Pods.
+        Pods that mount secrets as volumes will eventually see updated values (after ~1 minute refresh).
+        Pods that use secrets as env vars will not see updates until they are restarted.
+
+        So for critical changes (e.g. DB passwords, API keys), you almost always need a rollout restart.
+
+    2. Standard practices for Secret updates
+        (A) Manual restart
+
+            After applying the secret:
+            kubectl apply -f secret.yaml
+            kubectl rollout restart deployment <deployment-name> -n <namespace>
+
+        (B) Automatic rollout with checksum annotation (recommended)
+            Same idea as ConfigMaps:
+
+                spec:
+                  template:
+                    metadata:
+                      annotations:
+                        secret-checksum: "{{ .Values.secret | sha256sum }}"
+
+
+                This ensures when the Secret changes, Pods automatically restart.
+                Works best with Helm / Kustomize + ArgoCD.
+
+Q) what is checksum annotation pattern?
+    When checksum annotation pattern is enabled
+    ArgoCD will detect a Pod template change and rollout new Pods.
+
+
+    What is the Checksum Annotation Pattern?
+        In Kubernetes, a Deployment only triggers a rollout when the Pod template (inside spec.template) changes.
+        ConfigMaps and Secrets are referenced, but not embedded in the Pod spec.
+        That means: if a ConfigMap/Secret changes, the Deployment spec doesn’t, so no rollout happens.
+
+        👉 Solution: add a checksum (hash) of the ConfigMap/Secret into the Pod template annotations.
+
+        Example (Helm style):
+
+        spec:
+          template:
+            metadata:
+              annotations:
+                config-checksum: "{{ include (print $.Template.BasePath \"/configmap.yaml\") . | sha256sum }}"
+                secret-checksum: "{{ .Values.secret | sha256sum }}"
+
+    ⚙️ What happens if it is enabled?
+
+            When you update the ConfigMap/Secret, its contents change → checksum changes.
+            That checksum annotation is part of the Pod template → Pod spec changes.
+            Kubernetes detects the Pod template changed → Deployment does a rolling update.
+            New Pods are created with the updated ConfigMap/Secret mounted/injected.
+            So, you get automatic rollouts on config/secret updates, without needing to run:
+
+            kubectl rollout restart ...
+
+
